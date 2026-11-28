@@ -142,7 +142,7 @@ namespace RESQ
 
             target.SuppressionProgressChanged.RemoveListener(OnTargetProgressChanged);
             target.FireSuppressed.RemoveListener(OnTargetSuppressed);
-            target.ClearOwner(true);
+            target.ClearOwner();
             registeredTargets.Remove(target);
         }
 

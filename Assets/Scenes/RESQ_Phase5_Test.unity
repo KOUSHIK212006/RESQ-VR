@@ -9895,6 +9895,10 @@ PrefabInstance:
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 6462452573447091652, guid: 20e65d9eeca698a44bf60ab42e3419a7, type: 3}
+      propertyPath: configuredOwner
+      value:
+      objectReference: {fileID: 2008391169}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
@@ -10279,6 +10283,10 @@ PrefabInstance:
       propertyPath: m_Name
       value: Fire Target A
       objectReference: {fileID: 0}
+    - target: {fileID: 1364783229079998480, guid: 119a7827cbef8c94a8abb42d1d5eb2c7, type: 3}
+      propertyPath: configuredOwner
+      value:
+      objectReference: {fileID: 2008391169}
     - target: {fileID: 6736590601391430914, guid: 119a7827cbef8c94a8abb42d1d5eb2c7, type: 3}
       propertyPath: m_LocalPosition.x
       value: -2.1896825

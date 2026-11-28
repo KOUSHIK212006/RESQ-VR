@@ -33,10 +33,7 @@ namespace RESQ
 
         private void OnEnable()
         {
-            if (owner == null)
-            {
-                FindOwnerInParent();
-            }
+            FindOwnerInParent();
 
             if (owner != null)
             {
