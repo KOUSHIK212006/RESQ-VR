@@ -31,6 +31,13 @@ namespace RESQ
         {
             CacheEmissiveState();
             CacheLightAndAudioState();
+
+            if (alarmAudioSource == null || alarmClip == null)
+            {
+                Debug.LogWarning(
+                    $"{nameof(FireAlarmController)} on '{name}' has no audible alarm configured. Assign an AudioSource and alarm clip to enable alarm audio.",
+                    this);
+            }
         }
 
         [ContextMenu("Activate Alarm")]
@@ -54,15 +61,12 @@ namespace RESQ
                 }
             }
 
-            if (alarmAudioSource != null)
+            if (alarmAudioSource != null && alarmClip != null)
             {
-                alarmAudioSource.loop = true;
+                alarmAudioSource.Stop();
                 alarmAudioSource.clip = alarmClip;
-
-                if (!alarmAudioSource.isPlaying)
-                {
-                    alarmAudioSource.Play();
-                }
+                alarmAudioSource.loop = true;
+                alarmAudioSource.Play();
             }
 
             SetEmissiveColor(true);

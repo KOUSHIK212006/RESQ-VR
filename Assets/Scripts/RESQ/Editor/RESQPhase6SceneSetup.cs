@@ -41,20 +41,17 @@ namespace RESQ.EditorTools
             }
 
             GameObject phase6Root = FindInRoots(scene.GetRootGameObjects(), Phase6RootName);
-            if (phase6Root != null && FindInHierarchy(phase6Root.transform, "Fire Extinguisher") != null)
-            {
-                Debug.LogError("Phase 6 setup stopped because a fire extinguisher already exists in the test scene.");
-                return;
-            }
-
             FireSuppressionTarget[] targets = emergencyRoot.GetComponentsInChildren<FireSuppressionTarget>(true);
             XRInteractionManager interactionManager = FindInSceneComponent<XRInteractionManager>(scene);
-            if (targets.Length == 0)
+            if (targets.Length != 2)
             {
-                Debug.LogError("Phase 6 setup stopped because no Phase 5 FireSuppressionTarget exists.", emergencyRoot);
+                Debug.LogError(
+                    $"Phase 6 setup stopped because exactly two Phase 5 FireSuppressionTargets are required; found {targets.Length}.",
+                    emergencyRoot);
                 return;
             }
 
+            Undo.SetCurrentGroupName("Repair Phase 6 fire extinguisher");
             try
             {
                 EnsureFolder(PrefabFolder);
@@ -92,25 +89,35 @@ namespace RESQ.EditorTools
                         phase6Root);
                 }
 
-                GameObject instance = PrefabUtility.InstantiatePrefab(prefab, scene) as GameObject;
+                GameObject instance = phase6Root != null
+                    ? FindInHierarchy(phase6Root.transform, "Fire Extinguisher")
+                    : null;
+                bool repairedExisting = instance != null;
                 if (instance == null)
                 {
-                    throw new InvalidOperationException("Could not instantiate the temporary extinguisher prefab.");
+                    instance = PrefabUtility.InstantiatePrefab(prefab, scene) as GameObject;
+                    if (instance == null)
+                    {
+                        throw new InvalidOperationException("Could not instantiate the temporary extinguisher prefab.");
+                    }
                 }
 
-                Undo.RegisterCreatedObjectUndo(instance, "Create temporary fire extinguisher");
-                Undo.SetTransformParent(instance.transform, phase6Root.transform, "Parent fire extinguisher");
-                Undo.RecordObject(instance.transform, "Place temporary fire extinguisher");
-                instance.name = "Fire Extinguisher";
-                instance.transform.position = playerEnvironment.camera.transform.position +
-                                              playerEnvironment.routeDirection * 0.65f;
-                instance.transform.position = new Vector3(
-                    instance.transform.position.x,
-                    playerEnvironment.floorY + 0.38f,
-                    instance.transform.position.z);
-                instance.transform.rotation = Quaternion.LookRotation(
-                    playerEnvironment.routeDirection,
-                    Vector3.up);
+                if (!repairedExisting)
+                {
+                    Undo.RegisterCreatedObjectUndo(instance, "Create temporary fire extinguisher");
+                    Undo.SetTransformParent(instance.transform, phase6Root.transform, "Parent fire extinguisher");
+                    Undo.RecordObject(instance.transform, "Place temporary fire extinguisher");
+                    instance.name = "Fire Extinguisher";
+                    instance.transform.position = playerEnvironment.camera.transform.position +
+                                                  playerEnvironment.routeDirection * 0.65f;
+                    instance.transform.position = new Vector3(
+                        instance.transform.position.x,
+                        playerEnvironment.floorY + 0.38f,
+                        instance.transform.position.z);
+                    instance.transform.rotation = Quaternion.LookRotation(
+                        playerEnvironment.routeDirection,
+                        Vector3.up);
+                }
 
                 for (int index = 0; index < targets.Length; index++)
                 {
@@ -118,24 +125,51 @@ namespace RESQ.EditorTools
                 }
 
                 FireExtinguisherController extinguisher =
-                    instance.GetComponent<FireExtinguisherController>();
-                XRGrabInteractable grabInteractable = instance.GetComponent<XRGrabInteractable>();
+                    EnsureComponent<FireExtinguisherController>(instance);
+                XRGrabInteractable grabInteractable =
+                    EnsureComponent<XRGrabInteractable>(instance);
+                Transform nozzle = FindInHierarchy(instance.transform, "Nozzle")?.transform;
+                ParticleSystem suppressionEffect =
+                    FindInHierarchy(instance.transform, "Suppression Spray")?.GetComponent<ParticleSystem>();
                 SetObjectReference(grabInteractable, "m_InteractionManager", interactionManager);
 
                 SerializedObject serializedExtinguisher = new SerializedObject(extinguisher);
                 Undo.RecordObject(extinguisher, "Wire fire extinguisher");
                 SetObjectReference(serializedExtinguisher, "grabInteractable", grabInteractable);
+                SetObjectReference(serializedExtinguisher, "nozzle", nozzle);
+                SetObjectReference(serializedExtinguisher, "suppressionEffect", suppressionEffect);
                 SetObjectReference(serializedExtinguisher, "emergencyStateManager", stateManager);
                 SetObjectReference(serializedExtinguisher, "fireController", fireController);
                 SetObjectArray(serializedExtinguisher, "targets", Array.ConvertAll(targets, target => (UnityEngine.Object)target));
                 serializedExtinguisher.ApplyModifiedProperties();
                 PrefabUtility.RecordPrefabInstancePropertyModifications(extinguisher);
 
-                SaveScene(scene, "Phase 6 extinguisher integration saved.");
+                SerializedObject serializedFireController = new SerializedObject(fireController);
+                Undo.RecordObject(fireController, "Repair fire controller targets");
+                SetObjectArray(
+                    serializedFireController,
+                    "targets",
+                    Array.ConvertAll(targets, target => (UnityEngine.Object)target));
+                serializedFireController.ApplyModifiedProperties();
+                PrefabUtility.RecordPrefabInstancePropertyModifications(fireController);
+
+                if (suppressionEffect != null)
+                {
+                    Undo.RecordObject(suppressionEffect, "Stop extinguisher suppression effect");
+                    suppressionEffect.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                }
+
+                SaveScene(
+                    scene,
+                    repairedExisting
+                        ? "Phase 6 extinguisher repaired and scene integration saved."
+                        : "Phase 6 extinguisher integration saved.");
             }
             catch (Exception exception)
             {
                 Debug.LogException(exception);
+                Undo.RevertAllInCurrentGroup();
+                Debug.LogError("Phase 6 extinguisher setup was reverted because it did not complete safely.");
             }
         }
 
@@ -151,6 +185,46 @@ namespace RESQ.EditorTools
             return property != null && property.objectReferenceValue != null;
         }
 
+        private static UnityEngine.Object GetObjectReference(
+            Component component,
+            string propertyName)
+        {
+            if (component == null)
+            {
+                return null;
+            }
+
+            SerializedProperty property =
+                new SerializedObject(component).FindProperty(propertyName);
+            return property != null ? property.objectReferenceValue : null;
+        }
+
+        private static T[] GetObjectArray<T>(
+            Component component,
+            string propertyName) where T : UnityEngine.Object
+        {
+            if (component == null)
+            {
+                return null;
+            }
+
+            SerializedProperty property =
+                new SerializedObject(component).FindProperty(propertyName);
+            if (property == null || !property.isArray)
+            {
+                return null;
+            }
+
+            T[] values = new T[property.arraySize];
+            for (int index = 0; index < property.arraySize; index++)
+            {
+                values[index] =
+                    property.GetArrayElementAtIndex(index).objectReferenceValue as T;
+            }
+
+            return values;
+        }
+
         [MenuItem("RESQ/Phase 6/2. Create Door and Evacuation Route #&F10")]
         private static void CreateDoorAndRoute()
         {
@@ -161,6 +235,7 @@ namespace RESQ.EditorTools
                 return;
             }
 
+            Undo.SetCurrentGroupName("Repair Phase 6 door and evacuation route");
             try
             {
                 GameObject phase6Root = FindInRoots(scene.GetRootGameObjects(), Phase6RootName);
@@ -349,6 +424,8 @@ namespace RESQ.EditorTools
             catch (Exception exception)
             {
                 Debug.LogException(exception);
+                Undo.RevertAllInCurrentGroup();
+                Debug.LogError("Phase 6 door and evacuation route setup was reverted because it did not complete safely.");
             }
         }
 
@@ -364,12 +441,6 @@ namespace RESQ.EditorTools
             if (phase6Root == null)
             {
                 Debug.LogError("Phase 6 UI setup stopped because RESQ_Phase6 is missing.");
-                return;
-            }
-
-            if (FindInHierarchy(phase6Root.transform, "Evacuation Status UI") != null)
-            {
-                Debug.LogError("Phase 6 UI setup stopped because the status panel already exists.");
                 return;
             }
 
@@ -404,63 +475,104 @@ namespace RESQ.EditorTools
                 return;
             }
 
-            GameObject panel = new GameObject("Evacuation Status UI", typeof(RectTransform));
-            SceneManager.MoveGameObjectToScene(panel, scene);
-            Undo.RegisterCreatedObjectUndo(panel, "Create evacuation status panel");
-            Undo.SetTransformParent(panel.transform, phase6Root.transform, "Parent evacuation status panel");
-            Canvas canvas = Undo.AddComponent<Canvas>(panel);
-            canvas.renderMode = RenderMode.WorldSpace;
-            canvas.worldCamera = playerEnvironment.camera;
-            canvas.sortingOrder = 20;
-            CanvasScaler scaler = Undo.AddComponent<CanvasScaler>(panel);
-            scaler.dynamicPixelsPerUnit = 10f;
-            Undo.AddComponent<GraphicRaycaster>(panel);
+            Undo.SetCurrentGroupName("Repair Phase 6 evacuation status UI");
+            try
+            {
+                GameObject panel = FindInHierarchy(phase6Root.transform, "Evacuation Status UI");
+                bool repairedExisting = panel != null;
+                if (panel == null)
+                {
+                    panel = new GameObject("Evacuation Status UI", typeof(RectTransform));
+                    SceneManager.MoveGameObjectToScene(panel, scene);
+                    Undo.RegisterCreatedObjectUndo(panel, "Create evacuation status panel");
+                    Undo.SetTransformParent(panel.transform, phase6Root.transform, "Parent evacuation status panel");
+                }
 
-            RectTransform panelRect = panel.GetComponent<RectTransform>();
-            Undo.RecordObject(panelRect, "Size evacuation status panel");
-            panelRect.sizeDelta = new Vector2(1000f, 600f);
-            panelRect.localScale = Vector3.one * 0.0016f;
+                Canvas canvas = EnsureComponent<Canvas>(panel);
+                Undo.RecordObject(canvas, "Configure evacuation status canvas");
+                canvas.renderMode = RenderMode.WorldSpace;
+                canvas.worldCamera = playerEnvironment.camera;
+                canvas.sortingOrder = 20;
+                CanvasScaler scaler = EnsureComponent<CanvasScaler>(panel);
+                Undo.RecordObject(scaler, "Configure evacuation status canvas scaler");
+                scaler.dynamicPixelsPerUnit = 10f;
+                EnsureComponent<GraphicRaycaster>(panel);
 
-            Image background = Undo.AddComponent<Image>(panel);
-            background.color = new Color(0.025f, 0.055f, 0.09f, 0.94f);
-            background.raycastTarget = false;
+                RectTransform panelRect = panel.GetComponent<RectTransform>();
+                Undo.RecordObject(panelRect, "Size evacuation status panel");
+                panelRect.sizeDelta = new Vector2(1000f, 600f);
+                panelRect.localScale = Vector3.one * 0.0016f;
 
-            GameObject textObject = new GameObject("Status Text", typeof(RectTransform));
-            SceneManager.MoveGameObjectToScene(textObject, scene);
-            Undo.RegisterCreatedObjectUndo(textObject, "Create evacuation status text");
-            Undo.SetTransformParent(textObject.transform, panel.transform, "Parent evacuation status text");
-            RectTransform textRect = textObject.GetComponent<RectTransform>();
-            textRect.anchorMin = Vector2.zero;
-            textRect.anchorMax = Vector2.one;
-            textRect.offsetMin = new Vector2(42f, 32f);
-            textRect.offsetMax = new Vector2(-42f, -32f);
+                Image background = EnsureComponent<Image>(panel);
+                Undo.RecordObject(background, "Configure evacuation status background");
+                background.color = new Color(0.025f, 0.055f, 0.09f, 0.94f);
+                background.raycastTarget = false;
 
-            TextMeshProUGUI statusText = Undo.AddComponent<TextMeshProUGUI>(textObject);
-            statusText.font = font;
-            statusText.fontSize = 34f;
-            statusText.color = Color.white;
-            statusText.alignment = TextAlignmentOptions.TopLeft;
-            statusText.textWrappingMode = TextWrappingModes.Normal;
-            statusText.raycastTarget = false;
+                GameObject textObject = FindInHierarchy(panel.transform, "Status Text");
+                if (textObject == null)
+                {
+                    textObject = new GameObject("Status Text", typeof(RectTransform));
+                    SceneManager.MoveGameObjectToScene(textObject, scene);
+                    Undo.RegisterCreatedObjectUndo(textObject, "Create evacuation status text");
+                    Undo.SetTransformParent(textObject.transform, panel.transform, "Parent evacuation status text");
+                }
 
-            EvacuationStatusUI statusUi = Undo.AddComponent<EvacuationStatusUI>(panel);
-            SerializedObject serializedUi = new SerializedObject(statusUi);
-            Undo.RecordObject(statusUi, "Wire evacuation status panel");
-            SetObjectReference(serializedUi, "emergencyStateManager", stateManager);
-            SetObjectReference(serializedUi, "evacuationManager", evacuationManager);
-            SetObjectReference(serializedUi, "statusText", statusText);
-            serializedUi.ApplyModifiedProperties();
+                RectTransform textRect = textObject.GetComponent<RectTransform>();
+                Undo.RecordObject(textRect, "Configure evacuation status text layout");
+                textRect.anchorMin = Vector2.zero;
+                textRect.anchorMax = Vector2.one;
+                textRect.offsetMin = new Vector2(42f, 32f);
+                textRect.offsetMax = new Vector2(-42f, -32f);
 
-            Vector3 panelPosition = playerEnvironment.camera.transform.position +
-                                    playerEnvironment.routeDirection * 2.3f +
-                                    Vector3.up * 0.55f;
-            Undo.RecordObject(panel.transform, "Place evacuation status panel");
-            panel.transform.position = panelPosition;
-            panel.transform.rotation = Quaternion.LookRotation(
-                playerEnvironment.camera.transform.position - panelPosition,
-                Vector3.up);
+                TextMeshProUGUI statusText = EnsureComponent<TextMeshProUGUI>(textObject);
+                Undo.RecordObject(statusText, "Configure evacuation status text");
+                statusText.font = font;
+                statusText.fontSize = 34f;
+                statusText.color = Color.white;
+                statusText.alignment = TextAlignmentOptions.TopLeft;
+                statusText.textWrappingMode = TextWrappingModes.Normal;
+                statusText.raycastTarget = false;
+                statusText.text =
+                    "<b>RESQ EMERGENCY</b>\n" +
+                    "Status: Inactive\n" +
+                    "Awaiting emergency activation.\n" +
+                    "Destination: " +
+                    (evacuationManager.CurrentDestination ?? "Route unavailable") +
+                    "\nEvacuation progress: 0%";
 
-            SaveScene(scene, "Phase 6 evacuation status UI saved.");
+                EvacuationStatusUI statusUi = EnsureComponent<EvacuationStatusUI>(panel);
+                SerializedObject serializedUi = new SerializedObject(statusUi);
+                Undo.RecordObject(statusUi, "Wire evacuation status panel");
+                SetObjectReference(serializedUi, "emergencyStateManager", stateManager);
+                SetObjectReference(serializedUi, "evacuationManager", evacuationManager);
+                SetObjectReference(serializedUi, "statusText", statusText);
+                serializedUi.ApplyModifiedProperties();
+                PrefabUtility.RecordPrefabInstancePropertyModifications(statusUi);
+
+                if (!repairedExisting)
+                {
+                    Vector3 panelPosition = playerEnvironment.camera.transform.position +
+                                            playerEnvironment.routeDirection * 2.3f +
+                                            Vector3.up * 0.55f;
+                    Undo.RecordObject(panel.transform, "Place evacuation status panel");
+                    panel.transform.position = panelPosition;
+                    panel.transform.rotation = Quaternion.LookRotation(
+                        playerEnvironment.camera.transform.position - panelPosition,
+                        Vector3.up);
+                }
+
+                SaveScene(
+                    scene,
+                    repairedExisting
+                        ? "Phase 6 evacuation status UI repaired and saved."
+                        : "Phase 6 evacuation status UI saved.");
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception);
+                Undo.RevertAllInCurrentGroup();
+                Debug.LogError("Phase 6 evacuation status UI setup was reverted because it did not complete safely.");
+            }
         }
 
         [MenuItem("RESQ/Phase 6/Validate Test Scene")]
@@ -509,6 +621,26 @@ namespace RESQ.EditorTools
                 {
                     errors.Add("Emergency start/evacuate/reset controls are missing.");
                 }
+                else
+                {
+                    foreach (string controlName in new[]
+                    {
+                        "Start Emergency",
+                        "Begin Evacuation",
+                        "Reset Emergency"
+                    })
+                    {
+                        GameObject control =
+                            FindInHierarchy(phase6Root.transform, controlName);
+                        if (control == null ||
+                            control.GetComponent<EmergencyStateControl>() == null ||
+                            FindInHierarchy(control.transform, "Button Label") == null)
+                        {
+                            errors.Add(
+                                $"Emergency control {controlName} or its child label is missing.");
+                        }
+                    }
+                }
             }
 
             if (!TryGetPlayerAndEnvironment(scene, out _))
@@ -516,58 +648,174 @@ namespace RESQ.EditorTools
                 errors.Add("XR Origin camera/collider or environment bounds could not be resolved.");
             }
 
-            if (errors.Count == 0)
+            FireExtinguisherController extinguisher =
+                FindInSceneComponent<FireExtinguisherController>(scene);
+            EmergencyDoorController door =
+                FindInSceneComponent<EmergencyDoorController>(scene);
+            EvacuationManager evacuation =
+                FindInSceneComponent<EvacuationManager>(scene);
+            EvacuationStatusUI statusUi =
+                FindInSceneComponent<EvacuationStatusUI>(scene);
+            AssemblyPointTrigger assembly =
+                FindInSceneComponent<AssemblyPointTrigger>(scene);
+            XRInteractionManager interactionManager =
+                FindInSceneComponent<XRInteractionManager>(scene);
+
+            if (extinguisher == null ||
+                !HasObjectReference(extinguisher, "fireController") ||
+                !HasObjectReference(extinguisher, "emergencyStateManager") ||
+                !HasObjectReference(extinguisher, "grabInteractable") ||
+                !HasObjectReference(extinguisher, "nozzle") ||
+                !HasObjectReference(extinguisher, "suppressionEffect"))
             {
-                FireExtinguisherController extinguisher =
-                    FindInSceneComponent<FireExtinguisherController>(scene);
-                EmergencyDoorController door =
-                    FindInSceneComponent<EmergencyDoorController>(scene);
-                EvacuationManager evacuation =
-                    FindInSceneComponent<EvacuationManager>(scene);
-                EvacuationStatusUI statusUi =
-                    FindInSceneComponent<EvacuationStatusUI>(scene);
-                AssemblyPointTrigger assembly =
-                    FindInSceneComponent<AssemblyPointTrigger>(scene);
-                if (extinguisher == null ||
-                    !HasObjectReference(extinguisher, "fireController") ||
-                    !HasObjectReference(extinguisher, "emergencyStateManager") ||
-                    !HasObjectReference(extinguisher, "nozzle") ||
-                    !HasObjectReference(extinguisher, "suppressionEffect"))
+                errors.Add("Extinguisher serialized references are incomplete.");
+            }
+            else
+            {
+                ParticleSystem spray = GetObjectReference(extinguisher, "suppressionEffect") as ParticleSystem;
+                XRGrabInteractable grab = GetObjectReference(extinguisher, "grabInteractable") as XRGrabInteractable;
+                if (spray != null && spray.isPlaying)
                 {
-                    errors.Add("Extinguisher serialized references are incomplete.");
+                    errors.Add("Extinguisher suppression effect is unexpectedly playing in Edit Mode.");
                 }
 
-                if (door == null ||
-                    !HasObjectReference(door, "emergencyStateManager") ||
-                    !HasObjectReference(door, "doorInteractable") ||
-                    !HasObjectReference(door, "doorLeafPivot"))
+                if (interactionManager == null ||
+                    grab == null ||
+                    GetObjectReference(grab, "m_InteractionManager") != interactionManager)
                 {
-                    errors.Add("Emergency door serialized references are incomplete.");
+                    errors.Add("Extinguisher XR grab interactable is missing or does not use the scene interaction manager.");
                 }
 
-                if (evacuation == null ||
-                    !HasObjectReference(evacuation, "emergencyStateManager") ||
-                    !HasObjectReference(evacuation, "expectedPlayerCollider") ||
-                    !HasObjectReference(evacuation, "assemblyPoint"))
-                {
-                    errors.Add("Evacuation manager serialized references are incomplete.");
-                }
+                FireSuppressionTarget[] configuredTargets =
+                    GetObjectArray<FireSuppressionTarget>(extinguisher, "targets");
+                FireController fireController =
+                    GetObjectReference(extinguisher, "fireController") as FireController;
+                FireSuppressionTarget[] fireTargets =
+                    fireController != null
+                        ? GetObjectArray<FireSuppressionTarget>(fireController, "targets")
+                        : null;
+                GameObject emergencyRoot = FindInRoots(roots, "RESQ_Emergency");
+                FireSuppressionTarget[] intendedTargets =
+                    emergencyRoot != null
+                        ? emergencyRoot.GetComponentsInChildren<FireSuppressionTarget>(true)
+                        : Array.Empty<FireSuppressionTarget>();
 
-                if (statusUi == null ||
-                    !HasObjectReference(statusUi, "emergencyStateManager") ||
-                    !HasObjectReference(statusUi, "evacuationManager") ||
-                    !HasObjectReference(statusUi, "statusText"))
+                if (configuredTargets == null ||
+                    configuredTargets.Length != 2 ||
+                    fireTargets == null ||
+                    fireTargets.Length != 2 ||
+                    intendedTargets.Length != 2)
                 {
-                    errors.Add("Evacuation UI serialized references are incomplete.");
+                    errors.Add("Fire controller and extinguisher must configure exactly two valid fire targets.");
                 }
+                else
+                {
+                    for (int index = 0; index < configuredTargets.Length; index++)
+                    {
+                        if (configuredTargets[index] == null ||
+                            Array.IndexOf(fireTargets, configuredTargets[index]) < 0 ||
+                            Array.IndexOf(intendedTargets, configuredTargets[index]) < 0)
+                        {
+                            errors.Add("Extinguisher target references do not match the Fire Controller targets.");
+                            break;
+                        }
+                    }
 
-                if (assembly == null ||
-                    !HasObjectReference(assembly, "emergencyStateManager") ||
-                    !HasObjectReference(assembly, "evacuationManager") ||
-                    !HasObjectReference(assembly, "expectedPlayerCollider"))
-                {
-                    errors.Add("Assembly point serialized references are incomplete.");
+                    for (int index = 0; index < intendedTargets.Length; index++)
+                    {
+                        if (Array.IndexOf(fireTargets, intendedTargets[index]) < 0)
+                        {
+                            errors.Add("Fire Controller does not contain all two intended fire targets.");
+                            break;
+                        }
+                    }
                 }
+            }
+
+            if (door == null ||
+                !HasObjectReference(door, "emergencyStateManager") ||
+                !HasObjectReference(door, "doorInteractable") ||
+                !HasObjectReference(door, "doorLeafPivot"))
+            {
+                errors.Add("Emergency door serialized references are incomplete.");
+            }
+            else
+            {
+                XRBaseInteractable doorInteractable =
+                    GetObjectReference(door, "doorInteractable") as XRBaseInteractable;
+                if (interactionManager == null ||
+                    doorInteractable == null ||
+                    GetObjectReference(doorInteractable, "m_InteractionManager") != interactionManager)
+                {
+                    errors.Add("Emergency door interactable is missing or does not use the scene interaction manager.");
+                }
+            }
+
+            if (evacuation == null ||
+                !HasObjectReference(evacuation, "emergencyStateManager") ||
+                !HasObjectReference(evacuation, "expectedPlayerCollider") ||
+                !HasObjectReference(evacuation, "assemblyPoint"))
+            {
+                errors.Add("Evacuation manager serialized references are incomplete.");
+            }
+            else
+            {
+                Transform[] orderedWaypoints =
+                    GetObjectArray<Transform>(evacuation, "orderedWaypoints");
+                if (orderedWaypoints == null ||
+                    orderedWaypoints.Length != 2 ||
+                    orderedWaypoints[0] == null ||
+                    orderedWaypoints[1] == null ||
+                    orderedWaypoints[0].name != "Passage" ||
+                    orderedWaypoints[1].name != "Stairs")
+                {
+                    errors.Add("Evacuation manager waypoint order must be Passage followed by Stairs.");
+                }
+                else
+                {
+                    EvacuationWaypoint[] waypoints =
+                    {
+                        orderedWaypoints[0].GetComponent<EvacuationWaypoint>(),
+                        orderedWaypoints[1].GetComponent<EvacuationWaypoint>()
+                    };
+                    for (int index = 0; index < waypoints.Length; index++)
+                    {
+                        if (waypoints[index] == null ||
+                            waypoints[index].WaypointIndex != index ||
+                            GetObjectReference(waypoints[index], "evacuationManager") != evacuation ||
+                            GetObjectReference(waypoints[index], "expectedPlayerCollider") !=
+                                GetObjectReference(evacuation, "expectedPlayerCollider"))
+                        {
+                            errors.Add(
+                                $"Evacuation waypoint {index} has an incorrect index or serialized references.");
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (statusUi == null ||
+                !HasObjectReference(statusUi, "emergencyStateManager") ||
+                !HasObjectReference(statusUi, "evacuationManager") ||
+                !HasObjectReference(statusUi, "statusText"))
+            {
+                errors.Add("Evacuation UI serialized references are incomplete.");
+            }
+            else
+            {
+                TMP_Text statusText = GetObjectReference(statusUi, "statusText") as TMP_Text;
+                if (statusText == null || string.IsNullOrWhiteSpace(statusText.text))
+                {
+                    errors.Add("Evacuation status text is missing or has not been initialized.");
+                }
+            }
+
+            if (assembly == null ||
+                !HasObjectReference(assembly, "emergencyStateManager") ||
+                !HasObjectReference(assembly, "evacuationManager") ||
+                !HasObjectReference(assembly, "expectedPlayerCollider"))
+            {
+                errors.Add("Assembly point serialized references are incomplete.");
             }
 
             if (errors.Count == 0)
@@ -1046,9 +1294,10 @@ namespace RESQ.EditorTools
             serializedControl.ApplyModifiedProperties();
             PrefabUtility.RecordPrefabInstancePropertyModifications(control);
 
-            if (created)
+            GameObject labelObject = FindInHierarchy(button.transform, "Button Label");
+            if (labelObject == null)
             {
-                GameObject labelObject = new GameObject("Button Label");
+                labelObject = new GameObject("Button Label");
                 SceneManager.MoveGameObjectToScene(labelObject, scene);
                 Undo.RegisterCreatedObjectUndo(labelObject, "Create emergency button label");
                 Undo.SetTransformParent(labelObject.transform, button.transform, "Parent emergency button label");
@@ -1061,6 +1310,13 @@ namespace RESQ.EditorTools
                 text.fontSize = 48;
                 text.characterSize = 0.01f;
                 text.color = Color.white;
+            }
+
+            TextMesh labelText = labelObject.GetComponent<TextMesh>();
+            if (labelText != null)
+            {
+                Undo.RecordObject(labelText, "Repair emergency button label");
+                labelText.text = label;
             }
         }
 

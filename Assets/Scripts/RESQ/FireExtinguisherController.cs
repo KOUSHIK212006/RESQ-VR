@@ -27,11 +27,17 @@ namespace RESQ
                 grabInteractable = GetComponent<XRGrabInteractable>();
             }
 
-            if (suppressionEffect != null)
+            if (suppressionEffect == null)
+            {
+                Debug.LogWarning(
+                    $"{nameof(FireExtinguisherController)} on '{name}' has no suppression particle system assigned.",
+                    this);
+            }
+            else
             {
                 ParticleSystem.MainModule main = suppressionEffect.main;
                 main.playOnAwake = false;
-                suppressionEffect.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+                suppressionEffect.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             }
         }
 
@@ -103,16 +109,17 @@ namespace RESQ
 
         private void OnActivated(ActivateEventArgs args)
         {
-            if (!CanOperate())
+            if (!CanOperate() || isSpraying)
             {
                 return;
             }
 
             isSpraying = true;
 
-            if (suppressionEffect != null && !suppressionEffect.isPlaying)
+            if (suppressionEffect != null)
             {
-                suppressionEffect.Play(false);
+                suppressionEffect.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                suppressionEffect.Play(true);
             }
         }
 
@@ -162,7 +169,7 @@ namespace RESQ
 
             if (suppressionEffect != null)
             {
-                suppressionEffect.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+                suppressionEffect.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             }
         }
     }

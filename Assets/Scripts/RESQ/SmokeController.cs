@@ -110,7 +110,7 @@ namespace RESQ
                 {
                     if (smokeParticleSystem != null)
                     {
-                        smokeParticleSystem.Play(false);
+                        smokeParticleSystem.Play(true);
                     }
                 }
             }
@@ -122,14 +122,15 @@ namespace RESQ
         [ContextMenu("Deactivate Smoke")]
         public void DeactivateSmoke()
         {
-            if (!smokeIsActive)
-            {
-                return;
-            }
-
+            bool wasActive = smokeIsActive;
             smokeIsActive = false;
             StopSmokeParticleSystems(ParticleSystemStopBehavior.StopEmittingAndClear);
-            smokeDeactivated?.Invoke();
+
+            if (wasActive)
+            {
+                smokeDeactivated?.Invoke();
+            }
+
             UpdateExposureState();
         }
 
@@ -150,21 +151,42 @@ namespace RESQ
 
         private void PrepareSmokeParticleSystems()
         {
-            if (smokeParticleSystems == null)
+            if (smokeParticleSystems == null || smokeParticleSystems.Length == 0)
             {
+                Debug.LogWarning(
+                    $"{nameof(SmokeController)} on '{name}' has no smoke particle systems assigned.",
+                    this);
                 return;
             }
+
+            bool missingReference = false;
+            int configuredSystems = 0;
 
             foreach (ParticleSystem smokeParticleSystem in smokeParticleSystems)
             {
                 if (smokeParticleSystem == null)
                 {
+                    missingReference = true;
                     continue;
                 }
 
+                configuredSystems++;
                 ParticleSystem.MainModule mainModule = smokeParticleSystem.main;
                 mainModule.playOnAwake = false;
-                smokeParticleSystem.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+                smokeParticleSystem.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            }
+
+            if (configuredSystems == 0)
+            {
+                Debug.LogWarning(
+                    $"{nameof(SmokeController)} on '{name}' has no valid smoke particle references; smoke visuals cannot activate.",
+                    this);
+            }
+            else if (missingReference)
+            {
+                Debug.LogWarning(
+                    $"{nameof(SmokeController)} on '{name}' has missing smoke particle references; assigned systems will still be controlled.",
+                    this);
             }
         }
 
@@ -179,7 +201,7 @@ namespace RESQ
             {
                 if (smokeParticleSystem != null)
                 {
-                    smokeParticleSystem.Stop(false, stopBehavior);
+                    smokeParticleSystem.Stop(true, stopBehavior);
                 }
             }
         }
@@ -234,7 +256,7 @@ namespace RESQ
 
         private void OnEmergencyStateChanged(EmergencyState state)
         {
-            if (state == EmergencyState.Inactive)
+            if (state is EmergencyState.Inactive or EmergencyState.Completed)
             {
                 ResetSmoke();
             }

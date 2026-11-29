@@ -15,6 +15,8 @@ namespace RESQ.EditorTools
         private const string TestScenePath = "Assets/Scenes/RESQ_Phase5_Test.unity";
         private const string TestPassCountKey = "RESQ.Phase5And6TestPassCount";
         private const string TestFailCountKey = "RESQ.Phase5And6TestFailCount";
+        private const string TestRunRequestedKey = "RESQ.Phase5And6TestRunRequested";
+        private const string TestRunActiveKey = "RESQ.Phase5And6TestRunActive";
         private const string PrefabFolder = "Assets/_RESQ/Prefabs";
         private const string MaterialsFolder = "Assets/_RESQ/Materials";
         private const string SmallFireSourcePath =
@@ -40,6 +42,30 @@ namespace RESQ.EditorTools
         {
             EditorApplication.playModeStateChanged -= OnPhase5PlayModeStateChanged;
             EditorApplication.playModeStateChanged += OnPhase5PlayModeStateChanged;
+
+            if (EditorApplication.isPlaying && SessionState.GetBool(TestRunActiveKey, false))
+            {
+                SessionState.EraseBool(TestRunRequestedKey);
+                SessionState.EraseBool(TestRunActiveKey);
+                SessionState.EraseInt(TestPassCountKey);
+                SessionState.EraseInt(TestFailCountKey);
+                Debug.LogError("Phase 5 & 6 Play Mode integration tests were interrupted by an Editor domain reload.");
+            }
+            else if (EditorApplication.isPlaying && SessionState.GetBool(TestRunRequestedKey, false))
+            {
+                StartRequestedTestRun();
+            }
+            else if (!EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                SessionState.EraseBool(TestRunRequestedKey);
+                if (SessionState.GetBool(TestRunActiveKey, false))
+                {
+                    SessionState.EraseBool(TestRunActiveKey);
+                    SessionState.EraseInt(TestPassCountKey);
+                    SessionState.EraseInt(TestFailCountKey);
+                    Debug.LogError("Phase 5 & 6 Play Mode integration tests were interrupted before completion.");
+                }
+            }
         }
 
         [MenuItem("RESQ/Phase 5/Inspect Test Scene and VFX _F6")]
@@ -295,6 +321,7 @@ namespace RESQ.EditorTools
             testPhaseFrame = 0;
             testPhasePassCount = 0;
             testPhaseFailCount = 0;
+            SessionState.EraseBool(TestRunActiveKey);
             SessionState.SetInt(TestPassCountKey, 0);
             SessionState.SetInt(TestFailCountKey, 0);
             testManager = null;
@@ -306,6 +333,7 @@ namespace RESQ.EditorTools
 
             EditorApplication.playModeStateChanged -= OnPhase5PlayModeStateChanged;
             EditorApplication.playModeStateChanged += OnPhase5PlayModeStateChanged;
+            SessionState.SetBool(TestRunRequestedKey, true);
             EditorApplication.EnterPlaymode();
         }
 
@@ -323,18 +351,23 @@ namespace RESQ.EditorTools
         {
             if (state == PlayModeStateChange.EnteredPlayMode)
             {
-                testPhaseFrame = 0;
-                testPhasePassCount = SessionState.GetInt(TestPassCountKey, 0);
-                testPhaseFailCount = SessionState.GetInt(TestFailCountKey, 0);
-                EditorApplication.update -= OnPhase5TestUpdate;
-                EditorApplication.update += OnPhase5TestUpdate;
+                StartRequestedTestRun();
             }
             else if (state == PlayModeStateChange.ExitingPlayMode)
             {
                 EditorApplication.update -= OnPhase5TestUpdate;
+                SessionState.EraseBool(TestRunRequestedKey);
             }
             else if (state == PlayModeStateChange.EnteredEditMode)
             {
+                EditorApplication.update -= OnPhase5TestUpdate;
+                SessionState.EraseBool(TestRunRequestedKey);
+                if (!SessionState.GetBool(TestRunActiveKey, false))
+                {
+                    return;
+                }
+
+                SessionState.EraseBool(TestRunActiveKey);
                 EditorApplication.playModeStateChanged -= OnPhase5PlayModeStateChanged;
                 testPhasePassCount = SessionState.GetInt(TestPassCountKey, testPhasePassCount);
                 testPhaseFailCount = SessionState.GetInt(TestFailCountKey, testPhaseFailCount);
@@ -343,6 +376,22 @@ namespace RESQ.EditorTools
                 Debug.Log(
                     $"Phase 5 & 6 Play Mode integration tests finished: {testPhasePassCount} passed, {testPhaseFailCount} failed.");
             }
+        }
+
+        private static void StartRequestedTestRun()
+        {
+            if (!SessionState.GetBool(TestRunRequestedKey, false))
+            {
+                return;
+            }
+
+            SessionState.EraseBool(TestRunRequestedKey);
+            SessionState.SetBool(TestRunActiveKey, true);
+            testPhaseFrame = 0;
+            testPhasePassCount = SessionState.GetInt(TestPassCountKey, 0);
+            testPhaseFailCount = SessionState.GetInt(TestFailCountKey, 0);
+            EditorApplication.update -= OnPhase5TestUpdate;
+            EditorApplication.update += OnPhase5TestUpdate;
         }
 
         private static void OnPhase5TestUpdate()

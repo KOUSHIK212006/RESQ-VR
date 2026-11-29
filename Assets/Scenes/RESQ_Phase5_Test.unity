@@ -8243,7 +8243,16 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: 
+  m_text: '<b>RESQ EMERGENCY</b>
+
+    Status: Inactive
+
+    Awaiting emergency activation.
+
+    Destination:
+    Passage
+
+    Evacuation progress: 0%'
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -9897,7 +9906,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 6462452573447091652, guid: 20e65d9eeca698a44bf60ab42e3419a7, type: 3}
       propertyPath: configuredOwner
-      value:
+      value: 
       objectReference: {fileID: 2008391169}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
@@ -10285,7 +10294,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 1364783229079998480, guid: 119a7827cbef8c94a8abb42d1d5eb2c7, type: 3}
       propertyPath: configuredOwner
-      value:
+      value: 
       objectReference: {fileID: 2008391169}
     - target: {fileID: 6736590601391430914, guid: 119a7827cbef8c94a8abb42d1d5eb2c7, type: 3}
       propertyPath: m_LocalPosition.x

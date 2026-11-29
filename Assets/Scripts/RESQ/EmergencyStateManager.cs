@@ -96,6 +96,11 @@ namespace RESQ
                 return;
             }
 
+            if (alarmController != null)
+            {
+                alarmController.DeactivateAlarm();
+            }
+
             SetState(EmergencyState.Completed);
             evacuationCompleted?.Invoke();
         }
