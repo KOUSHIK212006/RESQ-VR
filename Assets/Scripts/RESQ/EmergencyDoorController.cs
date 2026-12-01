@@ -129,6 +129,11 @@ namespace RESQ
                 return;
             }
 
+            if (indicatorProperties == null)
+            {
+                indicatorProperties = new MaterialPropertyBlock();
+            }
+
             accessIndicator.GetPropertyBlock(indicatorProperties);
             indicatorProperties.SetColor(BaseColorId, color);
             indicatorProperties.SetColor(ColorId, color);

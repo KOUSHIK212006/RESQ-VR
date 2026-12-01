@@ -51,6 +51,24 @@ namespace RESQ
                 return assemblyPoint != null ? assemblyPoint.name : "Assembly point unavailable";
             }
         }
+        public Transform CurrentDestinationTransform
+        {
+            get
+            {
+                if (isComplete)
+                {
+                    return null;
+                }
+
+                if (orderedWaypoints != null &&
+                    reachedWaypointCount < orderedWaypoints.Length)
+                {
+                    return orderedWaypoints[reachedWaypointCount];
+                }
+
+                return assemblyPoint;
+            }
+        }
 
         public UnityEvent EvacuationStarted => evacuationStarted;
         public UnityEvent<int> WaypointReached => waypointReached;
@@ -66,7 +84,8 @@ namespace RESQ
 
             emergencyStateManager.StateChanged.AddListener(OnEmergencyStateChanged);
 
-            if (emergencyStateManager.CurrentState == EmergencyState.EvacuationActive)
+            if (emergencyStateManager.CurrentState == EmergencyState.EvacuationActive &&
+                !emergencyStateManager.CompleteImmediatelyOnEvacuation)
             {
                 BeginEvacuation();
             }
@@ -85,6 +104,7 @@ namespace RESQ
             if (!isEvacuationActive ||
                 isComplete ||
                 emergencyStateManager == null ||
+                emergencyStateManager.CompleteImmediatelyOnEvacuation ||
                 emergencyStateManager.CurrentState != EmergencyState.EvacuationActive ||
                 playerCollider == null ||
                 playerCollider != expectedPlayerCollider ||
@@ -107,6 +127,7 @@ namespace RESQ
             if (!isEvacuationActive ||
                 isComplete ||
                 emergencyStateManager == null ||
+                emergencyStateManager.CompleteImmediatelyOnEvacuation ||
                 emergencyStateManager.CurrentState != EmergencyState.EvacuationActive ||
                 playerCollider == null ||
                 playerCollider != expectedPlayerCollider ||
@@ -127,7 +148,15 @@ namespace RESQ
         {
             if (state == EmergencyState.EvacuationActive)
             {
-                BeginEvacuation();
+                if (emergencyStateManager != null &&
+                    emergencyStateManager.CompleteImmediatelyOnEvacuation)
+                {
+                    ResetProgress();
+                }
+                else
+                {
+                    BeginEvacuation();
+                }
             }
             else if (state == EmergencyState.Inactive)
             {

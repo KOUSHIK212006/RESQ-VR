@@ -16,7 +16,8 @@ namespace RESQ
     {
         [SerializeField] private FireAlarmController alarmController;
         [SerializeField] private FireController fireController;
-        [SerializeField, Min(0f)] private float emergencyTimeoutSeconds;
+        [SerializeField, Min(1f)] private float emergencyTimeoutSeconds = 120f;
+        [SerializeField] private bool completeImmediatelyOnEvacuation;
 
         [SerializeField] private UnityEvent<EmergencyState> stateChanged;
         [SerializeField] private UnityEvent emergencyStarted;
@@ -26,10 +27,22 @@ namespace RESQ
 
         private EmergencyState currentState = EmergencyState.Inactive;
         private float elapsedSeconds;
+        private double emergencyStartedAt;
+        private string failureReason = "None";
 
         public EmergencyState CurrentState => currentState;
         public float ElapsedSeconds => elapsedSeconds;
         public float EmergencyTimeoutSeconds => emergencyTimeoutSeconds;
+        public bool CompleteImmediatelyOnEvacuation => completeImmediatelyOnEvacuation;
+        public float RemainingSeconds => emergencyTimeoutSeconds > 0f
+            ? Mathf.Max(0f, emergencyTimeoutSeconds - elapsedSeconds)
+            : 0f;
+        public bool CanBeginEvacuation =>
+            currentState == EmergencyState.AlarmActive &&
+            fireController != null &&
+            fireController.SelectedTargets.Count > 0 &&
+            fireController.ActiveTargetCount == 0;
+        public string FailureReason => failureReason;
 
         public UnityEvent<EmergencyState> StateChanged => stateChanged;
         public UnityEvent EmergencyStarted => emergencyStarted;
@@ -44,11 +57,11 @@ namespace RESQ
                 return;
             }
 
-            elapsedSeconds += Time.deltaTime;
+            UpdateElapsedTime();
 
-            if (emergencyTimeoutSeconds > 0f && elapsedSeconds >= emergencyTimeoutSeconds)
+            if (HasTimedOut())
             {
-                FailEvacuation();
+                FailForTimeout();
             }
         }
 
@@ -61,6 +74,12 @@ namespace RESQ
             }
 
             elapsedSeconds = 0f;
+            emergencyStartedAt = Time.timeAsDouble;
+            failureReason = "None";
+            if (fireController != null)
+            {
+                fireController.ResetFire();
+            }
 
             if (alarmController != null)
             {
@@ -84,8 +103,25 @@ namespace RESQ
                 return;
             }
 
+            UpdateElapsedTime();
+            if (HasTimedOut())
+            {
+                FailForTimeout();
+                return;
+            }
+
+            if (!CanBeginEvacuation)
+            {
+                Debug.LogWarning("Evacuation denied: all selected fires must be suppressed.");
+                return;
+            }
+
             SetState(EmergencyState.EvacuationActive);
             evacuationStarted?.Invoke();
+            if (completeImmediatelyOnEvacuation)
+            {
+                CompleteEvacuation();
+            }
         }
 
         [ContextMenu("Complete Evacuation")]
@@ -93,6 +129,13 @@ namespace RESQ
         {
             if (currentState != EmergencyState.EvacuationActive)
             {
+                return;
+            }
+
+            UpdateElapsedTime();
+            if (HasTimedOut())
+            {
+                FailForTimeout();
                 return;
             }
 
@@ -113,7 +156,20 @@ namespace RESQ
                 return;
             }
 
+            if (failureReason == "None")
+            {
+                failureReason = "Evacuation failed";
+            }
+
             SetState(EmergencyState.Failed);
+            if (alarmController != null)
+            {
+                alarmController.DeactivateAlarm();
+            }
+            if (fireController != null)
+            {
+                fireController.DeactivateFire();
+            }
             evacuationFailed?.Invoke();
         }
 
@@ -121,6 +177,8 @@ namespace RESQ
         public void ResetEmergency()
         {
             elapsedSeconds = 0f;
+            emergencyStartedAt = 0d;
+            failureReason = "None";
 
             if (alarmController != null)
             {
@@ -144,6 +202,23 @@ namespace RESQ
 
             currentState = newState;
             stateChanged?.Invoke(currentState);
+        }
+
+        private void UpdateElapsedTime()
+        {
+            elapsedSeconds = Mathf.Max(0f, (float)(Time.timeAsDouble - emergencyStartedAt));
+        }
+
+        private bool HasTimedOut()
+        {
+            return emergencyTimeoutSeconds > 0f &&
+                   elapsedSeconds >= emergencyTimeoutSeconds;
+        }
+
+        private void FailForTimeout()
+        {
+            failureReason = "Time expired";
+            FailEvacuation();
         }
     }
 }
